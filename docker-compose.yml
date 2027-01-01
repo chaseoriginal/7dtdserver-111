@@ -1,7 +1,53 @@
 services:
+  # One-shot: applies the Steam-only workaround for the upstream Epic EOS
+  # outage (NoLoginTicket / AuthInvalidToken) before the server starts.
+  #
+  # The game REWRITES platform.cfg on install/update and maintains its own
+  # copy of the config XML, so editing the files once is not durable. This
+  # sidecar re-asserts them on every start.
+  config-init:
+    image: alpine:3.20.10
+    container_name: 7dtd-config-init
+    restart: "no"
+    command:
+      - /bin/sh
+      - -c
+      - |
+        set -e
+        SF=/serverfiles
+
+        # platform.cfg controls which platform the server runs as.
+        # crossplatform=EOS is what triggers the Epic auth call that is
+        # currently failing. NONE + Steam,LAN keeps the server Steam-only.
+        if [ -f "$$SF/platform.cfg" ]; then
+          sed -i -e 's/^crossplatform=.*/crossplatform=NONE/' \
+                 -e 's/^serverplatforms=.*/serverplatforms=Steam,LAN/' \
+                 "$$SF/platform.cfg"
+          echo "platform.cfg: Steam-only"
+        else
+          echo "platform.cfg not present yet (first install) - skipping"
+        fi
+
+        # The game reads sdtdserver.xml (LGSM passes it via -configfile) and
+        # also keeps serverconfig.xml. Disable EAC and crossplay in BOTH so
+        # neither copy can re-enable them.
+        for f in sdtdserver.xml serverconfig.xml; do
+          if [ -f "$$SF/$$f" ]; then
+            sed -i -e 's|<property name="EACEnabled"\([[:space:]]*\)value="true"|<property name="EACEnabled"\1value="false"|' \
+                   -e 's|<property name="ServerAllowCrossplay"\([[:space:]]*\)value="true"|<property name="ServerAllowCrossplay"\1value="false"|' \
+                   "$$SF/$$f"
+            echo "$$f: EAC + crossplay disabled"
+          fi
+        done
+    volumes:
+      - 7dtd_serverfiles:/serverfiles
+
   7dtdserver:
     image: vinanrra/7dtd-server@sha256:4e92248e40acd016fa6531c41a17c801f08912876c95c3e7bda26f0d0d072ed1
     container_name: 7dtdserver
+    depends_on:
+      config-init:
+        condition: service_completed_successfully
     environment:
       START_MODE: "1"
       VERSION: "${VERSION}"
@@ -36,7 +82,9 @@ services:
       - "${BIND_IP}:26900:26900/udp"
       - "${BIND_IP}:26901:26901/udp"
       - "${BIND_IP}:26902:26902/udp"
-      - "${BIND_IP}:8082:8082/tcp"
+    # 8082 (Alloc Fixes webserver) and 8080/8081 (game web dashboard /
+    # telnet) are intentionally NOT published: ALLOC_FIXES is off and the
+    # game's own WebDashboardEnabled is false.
     ulimits:
       nofile:
         soft: "10240"

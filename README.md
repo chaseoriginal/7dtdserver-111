@@ -26,7 +26,10 @@ Ports published:
 | 26900 | TCP + UDP | Game traffic (required) |
 | 26901 | UDP | Game traffic (required) |
 | 26902 | UDP | Game traffic (required) |
-| 8082 | TCP | Allocs Fixes webserver - unused while ALLOC_FIXES is off |
+
+Ports 8080 (game web dashboard), 8081 (telnet) and 8082 (Allocs Fixes
+webserver) are deliberately **not** published - the dashboard is disabled and
+ALLOC_FIXES is off.
 
 ## Volumes
 
@@ -52,14 +55,52 @@ push a change to this repo - Portainer polls it every 15 minutes.
 ### Game settings
 
 Server-side gameplay settings (server name, MOTD, difficulty, player slots,
-admin password) live in `serverconfig.xml` inside the
-`7dtdserver-111_serverfiles` volume, not in this repo. The image regenerates
-that file on first install; edit it in place afterward:
+admin password) live in `sdtdserver.xml` inside the
+`7dtdserver-111_serverfiles` volume, not in this repo. **That is the file the
+game actually reads** - LinuxGSM launches the server with
+`-configfile=/home/sdtdserver/serverfiles/sdtdserver.xml`. The game also keeps
+a separate `serverconfig.xml`; keep both in sync if you edit either.
+
+The image regenerates these files on first install; edit them in place
+afterward:
 
 ```bash
 ssh ladmin@ore-dock-111-1
-sudo docker exec 7dtdserver vi /home/sdtdserver/serverfiles/serverconfig.xml
+sudo docker exec 7dtdserver vi /home/sdtdserver/serverfiles/sdtdserver.xml
 ```
+
+### Epic EOS outage workaround (Steam-only)
+
+Epic's Online Services auth is refusing new dedicated servers. A fresh server
+downloads and installs fine, then quits seconds into the boot with:
+
+```
+ERR [EOS] Failed creating DeviceId: OperationWillRetry
+ERR Error starting dedicated server: Failed initializing cross platform user:
+ERR NoLoginTicket:
+```
+
+This is an upstream Epic outage (reported from 2026-12-28, no announced fix),
+not a misconfiguration of this stack. The game retries every ~5 minutes and
+fails each time.
+
+The workaround is to run the server **Steam-only**, skipping Epic entirely:
+
+- `platform.cfg`: `crossplatform=NONE`, `serverplatforms=Steam,LAN`
+- `sdtdserver.xml` and `serverconfig.xml`: `EACEnabled=false`,
+  `ServerAllowCrossplay=false`
+
+The game rewrites `platform.cfg` on install/update, so a one-time edit is not
+durable. The `config-init` sidecar in `docker-compose.yml` re-asserts all of
+it on every start.
+
+**Trade-off:** the server is Steam-only, so console players on Xbox and
+PlayStation cannot join. Steam players are unaffected. Revert the workaround
+(remove the `config-init` service) once Epic fixes the outage.
+
+The same settings are also written into the LinuxGSM instance config
+(`7dtdserver-111_lgsm` volume, `sdtdserver.cfg`) as `startparameters`, which
+adds `-crossplatform=None -serverplatforms=Steam,LAN` to the launch line.
 
 ### Adding mods later
 
