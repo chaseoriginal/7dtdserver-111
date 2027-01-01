@@ -187,7 +187,7 @@ services:
       # config change needs a fresh container to take effect - a running
       # container would keep the old settings and then write them back over
       # the hardened files on shutdown.
-      SECURITY_PROFILE: "2026-01-01-internet-exposure"
+      SECURITY_PROFILE: "2026-01-01-internet-exposure-wl5"
     volumes:
       - 7dtd_data:/home/sdtdserver/.local/share/7DaysToDie
       - 7dtd_lgsm:/home/sdtdserver/lgsm/config-lgsm/sdtdserver
