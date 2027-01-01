@@ -1,0 +1,57 @@
+services:
+  7dtdserver:
+    image: vinanrra/7dtd-server@sha256:4e92248e40acd016fa6531c41a17c801f08912876c95c3e7bda26f0d0d072ed1
+    container_name: 7dtdserver
+    environment:
+      START_MODE: "1"
+      VERSION: "${VERSION}"
+      PUID: "1000"
+      PGID: "1000"
+      TimeZone: "${TZ}"
+      TEST_ALERT: "NO"
+      UPDATE_MODS: "NO"
+      MODS_URLS: ""
+      ALLOC_FIXES: "NO"
+      ALLOC_FIXES_UPDATE: "NO"
+      UNDEAD_LEGACY: "NO"
+      UNDEAD_LEGACY_VERSION: "stable"
+      UNDEAD_LEGACY_UPDATE: "NO"
+      DARKNESS_FALLS: "NO"
+      DARKNESS_FALLS_UPDATE: "NO"
+      DARKNESS_FALLS_URL: "False"
+      CPM: "NO"
+      CPM_UPDATE: "NO"
+      BEPINEX: "NO"
+      BEPINEX_UPDATE: "NO"
+      BACKUP: "YES"
+      MONITOR: "YES"
+    volumes:
+      - 7dtd_data:/home/sdtdserver/.local/share/7DaysToDie
+      - 7dtd_lgsm:/home/sdtdserver/lgsm/config-lgsm/sdtdserver
+      - 7dtd_serverfiles:/home/sdtdserver/serverfiles
+      - 7dtd_log:/home/sdtdserver/log
+      - 7dtd_backups:/home/sdtdserver/lgsm/backup
+    ports:
+      - "${BIND_IP}:26900:26900/tcp"
+      - "${BIND_IP}:26900:26900/udp"
+      - "${BIND_IP}:26901:26901/udp"
+      - "${BIND_IP}:26902:26902/udp"
+      - "${BIND_IP}:8082:8082/tcp"
+    ulimits:
+      nofile:
+        soft: "10240"
+        hard: "10240"
+    mem_limit: "${MEMORY}"
+    restart: unless-stopped
+
+volumes:
+  7dtd_data:
+    name: 7dtdserver-111_data
+  7dtd_lgsm:
+    name: 7dtdserver-111_lgsm
+  7dtd_serverfiles:
+    name: 7dtdserver-111_serverfiles
+  7dtd_log:
+    name: 7dtdserver-111_log
+  7dtd_backups:
+    name: 7dtdserver-111_backups
