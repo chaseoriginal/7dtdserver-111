@@ -53,6 +53,24 @@ services:
           echo "platform.cfg not present yet (first install) - skipping"
         fi
 
+        # --- LGSM startparameters --------------------------------------------
+        # LGSM launches the game with these args and they OVERRIDE the XML
+        # config. The old value carried "-EACEnabled=false", which silently
+        # disabled anti-cheat even though sdtdserver.xml said true - the
+        # command line wins. Anti-cheat is only actually on once it is
+        # removed from here, so this is asserted on every start.
+        LGSM=/lgsm/sdtdserver.cfg
+        if [ -f "$$LGSM" ]; then
+          if grep -q 'EACEnabled=false' "$$LGSM"; then
+            sed -i 's| -EACEnabled=false||g; s| -ServerAllowCrossplay=false||g' "$$LGSM"
+            echo "lgsm: removed anti-cheat-disabling startparameters"
+          else
+            echo "lgsm: startparameters already clean"
+          fi
+          grep -q 'startparameters=.*crossplatform=None' "$$LGSM" || \
+            echo "WARNING: lgsm startparameters does not force Steam-only transport"
+        fi
+
         # The game reads sdtdserver.xml (LGSM passes it via -configfile) and
         # also keeps serverconfig.xml. Set every hardened property in BOTH so
         # neither copy can silently win.
@@ -124,6 +142,7 @@ services:
     volumes:
       - 7dtd_serverfiles:/serverfiles
       - 7dtd_data:/data7
+      - 7dtd_lgsm:/lgsm
 
   7dtdserver:
     image: vinanrra/7dtd-server@sha256:4e92248e40acd016fa6531c41a17c801f08912876c95c3e7bda26f0d0d072ed1
