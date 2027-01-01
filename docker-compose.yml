@@ -154,6 +154,12 @@ services:
       BEPINEX_UPDATE: "NO"
       BACKUP: "YES"
       MONITOR: "YES"
+      # Changing this value forces the container to be RECREATED on redeploy.
+      # The game reads sdtdserver.xml and serveradmin.xml only at start, so a
+      # config change needs a fresh container to take effect - a running
+      # container would keep the old settings and then write them back over
+      # the hardened files on shutdown.
+      SECURITY_PROFILE: "2026-01-01-internet-exposure"
     volumes:
       - 7dtd_data:/home/sdtdserver/.local/share/7DaysToDie
       - 7dtd_lgsm:/home/sdtdserver/lgsm/config-lgsm/sdtdserver
