@@ -6,7 +6,7 @@ as a Portainer git-backed stack.
 | | |
 |---|---|
 | Host | ore-dock-111-1 (10.77.111.10) - VLAN 111 |
-| Portainer stack id | 44 |
+| Portainer stack id | 48 |
 | Portainer endpoint | 6 (`dock-111-1`, standalone Docker) |
 | Portainer server | ore-dock-110-1 |
 | Image | `vinanrra/7dtd-server` (pinned by digest) |
