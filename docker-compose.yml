@@ -55,17 +55,26 @@ services:
 
         # --- LGSM startparameters --------------------------------------------
         # LGSM launches the game with these args and they OVERRIDE the XML
-        # config. The old value carried "-EACEnabled=false", which silently
-        # disabled anti-cheat even though sdtdserver.xml said true - the
-        # command line wins. Anti-cheat is only actually on once it is
-        # removed from here, so this is asserted on every start.
+        # config. Two things matter here:
+        #
+        #  1. "-EACEnabled=false" in the old value silently disabled
+        #     anti-cheat even though sdtdserver.xml said true.
+        #  2. Setting EACEnabled in the XML alone is NOT enough - the game
+        #     still reported "GamePref.EACEnabled = False". The command line
+        #     flag is what the game actually honours, so it must be present
+        #     and explicitly true.
+        #
+        # Verified on the live server: with "-EACEnabled=true" appended the
+        # game logs "GamePref.EACEnabled = True" and still boots clean with
+        # no Epic/EOS errors (Steam-only transport).
         LGSM=/lgsm/sdtdserver.cfg
         if [ -f "$$LGSM" ]; then
-          if grep -q 'EACEnabled=false' "$$LGSM"; then
-            sed -i 's| -EACEnabled=false||g; s| -ServerAllowCrossplay=false||g' "$$LGSM"
-            echo "lgsm: removed anti-cheat-disabling startparameters"
+          sed -i 's| -EACEnabled=false||g; s| -ServerAllowCrossplay=false||g' "$$LGSM"
+          if grep -q 'startparameters=.*EACEnabled=true' "$$LGSM"; then
+            echo "lgsm: anti-cheat flag present"
           else
-            echo "lgsm: startparameters already clean"
+            sed -i 's|\(startparameters="[^"]*\)"|\1 -EACEnabled=true"|' "$$LGSM"
+            echo "lgsm: added -EACEnabled=true to startparameters"
           fi
           grep -q 'startparameters=.*crossplatform=None' "$$LGSM" || \
             echo "WARNING: lgsm startparameters does not force Steam-only transport"
@@ -134,7 +143,7 @@ services:
           inject "$$SA" users "$$id" 'name="owner" permission_level="0"'
           inject "$$SA" whitelist "$$id" 'name="owner"'
         done
-        for id in $$(printf '%s' "$${WHITELIST_IDS}" | tr ',' ' '); do
+        for id in $$(printf '%s' "$${WHITELIST_IDS:-}" | tr ',' ' '); do
           [ -n "$$id" ] || continue
           inject "$$SA" whitelist "$$id" 'name="member"'
         done
