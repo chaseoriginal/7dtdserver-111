@@ -1,24 +1,49 @@
 services:
-  # One-shot: applies the Steam-only workaround for the upstream Epic EOS
-  # outage (NoLoginTicket / AuthInvalidToken) before the server starts.
+  # One-shot: applies the security hardening to the 7 Days to Die config
+  # before the server starts.
   #
   # The game REWRITES platform.cfg on install/update and maintains its own
-  # copy of the config XML, so editing the files once is not durable. This
-  # sidecar re-asserts them on every start.
+  # copy of the config XML, so every setting that has to survive an update
+  # is re-asserted here on every start rather than edited once by hand.
+  #
+  # This sidecar FAILS CLOSED. If the join password, the anti-cheat flag or
+  # the admin list is missing, it exits non-zero, and because the server
+  # depends on `service_completed_successfully`, the game does not start at
+  # all. A server that is stopped is safer than one that is open.
   config-init:
     image: alpine:3.20.10
     container_name: 7dtd-config-init
     restart: "no"
+    environment:
+      SERVER_PASSWORD: "${SERVER_PASSWORD}"
+      EAC_ENABLED: "${EAC_ENABLED}"
+      ADMIN_IDS: "${ADMIN_IDS}"
+      WHITELIST_IDS: "${WHITELIST_IDS}"
     command:
       - /bin/sh
       - -c
       - |
-        set -e
+        set -eu
         SF=/serverfiles
+        SAVES=/data7/Saves
+
+        if [ -z "$${SERVER_PASSWORD}" ]; then
+          echo "FATAL: SERVER_PASSWORD is empty - refusing to start the game with an open join password"
+          exit 1
+        fi
+        if [ -z "$${EAC_ENABLED}" ]; then
+          echo "FATAL: EAC_ENABLED is empty - refusing to start the game without an explicit anti-cheat setting"
+          exit 1
+        fi
+        if [ -z "$${ADMIN_IDS}" ]; then
+          echo "FATAL: ADMIN_IDS is empty - refusing to start the game with no admin account"
+          exit 1
+        fi
 
         # platform.cfg controls which platform the server runs as.
         # crossplatform=EOS is what triggers the Epic auth call that is
         # currently failing. NONE + Steam,LAN keeps the server Steam-only.
+        # EAC still runs over Steam-only transport, so anti-cheat is retained.
         if [ -f "$$SF/platform.cfg" ]; then
           sed -i -e 's/^crossplatform=.*/crossplatform=NONE/' \
                  -e 's/^serverplatforms=.*/serverplatforms=Steam,LAN/' \
@@ -29,18 +54,76 @@ services:
         fi
 
         # The game reads sdtdserver.xml (LGSM passes it via -configfile) and
-        # also keeps serverconfig.xml. Disable EAC and crossplay in BOTH so
-        # neither copy can re-enable them.
+        # also keeps serverconfig.xml. Set every hardened property in BOTH so
+        # neither copy can silently win.
+        #
+        # setprop <file> <property> <value>
+        setprop() {
+          _f=$$1; _p=$$2; _v=$$3
+          _ve=$$(printf '%s' "$$_v" | sed 's/[&|\/]/\\&/g')
+          sed -i "s|<property name=\"$$_p\"[[:space:]]*value=\"[^\"]*\"[[:space:]]*/>|<property name=\"$$_p\" value=\"$$_ve\"/>|g" "$$_f"
+        }
         for f in sdtdserver.xml serverconfig.xml; do
-          if [ -f "$$SF/$$f" ]; then
-            sed -i -e 's|<property name="EACEnabled"\([[:space:]]*\)value="true"|<property name="EACEnabled"\1value="false"|' \
-                   -e 's|<property name="ServerAllowCrossplay"\([[:space:]]*\)value="true"|<property name="ServerAllowCrossplay"\1value="false"|' \
-                   "$$SF/$$f"
-            echo "$$f: EAC + crossplay disabled"
-          fi
+          [ -f "$$SF/$$f" ] || continue
+          # Join password. Required - fails closed above when unset.
+          setprop "$$SF/$$f" ServerPassword "$${SERVER_PASSWORD}"
+          # Anti-cheat. EOS is down, but EAC itself works over Steam-only.
+          setprop "$$SF/$$f" EACEnabled "$${EAC_ENABLED}"
+          # Console crossplay needs a working EOS session - keep it off.
+          setprop "$$SF/$$f" ServerAllowCrossplay "false"
+          # Listed in the server browser so friends can find it; joining is
+          # still gated by the whitelist AND the join password.
+          setprop "$$SF/$$f" ServerVisibility "2"
+          # An admin slot, so the owner can always get in even when full.
+          setprop "$$SF/$$f" ServerAdminSlots "1"
+          setprop "$$SF/$$f" ServerAdminSlotsPermission "0"
+          # No remote admin interface. Administration is via the container.
+          setprop "$$SF/$$f" TelnetEnabled "false"
+          setprop "$$SF/$$f" WebDashboardEnabled "false"
+          setprop "$$SF/$$f" EnableMapRendering "false"
+          setprop "$$SF/$$f" IgnoreEOSSanctions "false"
+          echo "$$f: hardening applied"
         done
+
+        # serveradmin.xml holds admins, the whitelist and bans. The game owns
+        # this file, so entries are ADDED when missing and never removed -
+        # admin/whitelist changes made in game therefore survive a restart.
+        #
+        # inject <file> <section> <steamid> <extra attributes>
+        #
+        # The duplicate check is SECTION-SCOPED. A file-wide check is wrong:
+        # an ID that is already an admin is also in <users>, so a file-wide
+        # grep would find it there and wrongly skip adding it to the
+        # whitelist, leaving the server open to that account but not to
+        # anyone else. The two lists are independent.
+        inject() {
+          _file=$$1; _sec=$$2; _id=$$3; _extra=$$4
+          [ -f "$$_file" ] || { echo "$$_file not found - skipping $$_sec"; return 0; }
+          if awk -v sec="$$_sec" \
+                 '$$0 ~ "<" sec ">" {inb=1; next} $$0 ~ "</" sec ">" {inb=0} inb' \
+                 "$$_file" | grep -v '<!--' | grep -q "userid=\"$$_id\""; then
+            return 0
+          fi
+          _line="    <user platform=\"Steam\" userid=\"$$_id\" $$_extra />"
+          awk -v sec="$$_sec" -v line="$$_line" \
+              'BEGIN{done=0} {print} $$0 ~ "<" sec ">" && !done {print line; done=1}' \
+              "$$_file" > "$$_file.tmp" && mv "$$_file.tmp" "$$_file"
+          echo "added $$_sec entry for $$_id"
+        }
+        SA="$$SAVES/serveradmin.xml"
+        for id in $$(printf '%s' "$${ADMIN_IDS}" | tr ',' ' '); do
+          [ -n "$$id" ] || continue
+          inject "$$SA" users "$$id" 'name="owner" permission_level="0"'
+          inject "$$SA" whitelist "$$id" 'name="owner"'
+        done
+        for id in $$(printf '%s' "$${WHITELIST_IDS}" | tr ',' ' '); do
+          [ -n "$$id" ] || continue
+          inject "$$SA" whitelist "$$id" 'name="member"'
+        done
+        echo "serveradmin.xml: admins and whitelist ensured"
     volumes:
       - 7dtd_serverfiles:/serverfiles
+      - 7dtd_data:/data7
 
   7dtdserver:
     image: vinanrra/7dtd-server@sha256:4e92248e40acd016fa6531c41a17c801f08912876c95c3e7bda26f0d0d072ed1
